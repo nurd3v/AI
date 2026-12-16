@@ -71,6 +71,7 @@ class SyntheticSession:
     reactions: pd.DataFrame    # истинные параметры реакций по стимулам
     artifacts: pd.DataFrame    # истинные артефакты: type, channel, start, end
     meta: dict
+    truth_hr: pd.DataFrame | None = None   # истинная мгновенная ЧСС, 4 Гц
 
     @property
     def fs(self) -> float:
@@ -83,6 +84,8 @@ class SyntheticSession:
         save_stimuli_csv(self.stimuli, out / "stimuli.csv")
         self.reactions.to_csv(out / "truth_reactions.csv", index=False, float_format="%.4f")
         self.artifacts.to_csv(out / "truth_artifacts.csv", index=False, float_format="%.3f")
+        if self.truth_hr is not None:
+            self.truth_hr.to_csv(out / "truth_hr.csv", index=False, float_format="%.3f")
         (out / "meta.json").write_text(json.dumps(self.meta, ensure_ascii=False, indent=2),
                                        encoding="utf-8")
         return out
@@ -241,4 +244,6 @@ def generate_session(scenario: str = "r_gt_c", seed: int = 0, cfg: dict | None =
         "n_stimuli": len(stimuli), "n_reactions": int(reactions["present"].sum()),
         "synth_config_hash": config_hash(S),
     }
-    return SyntheticSession(signals, stimuli, reactions, art_df, meta)
+    step = int(fs // 4)
+    truth_hr = pd.DataFrame({"time": t[::step], "hr_bpm": hr[::step]})
+    return SyntheticSession(signals, stimuli, reactions, art_df, meta, truth_hr)

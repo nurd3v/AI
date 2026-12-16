@@ -6,12 +6,19 @@ import pandas as pd
 
 TYPE_COLORS = {"N": "#8c8c8c", "R": "#d62728", "C": "#1f77b4", "O": "#9467bd"}
 TYPE_NAMES = {"N": "нейтральный", "R": "проверочный", "C": "контрольный", "O": "прочий"}
-CHANNEL_LABELS = {"eda": "КГР, мкСм", "ppg": "ФПГ", "resp": "Дыхание", "mov": "Движение"}
+CHANNEL_LABELS = {"eda": "КГР, мкСм", "eda_tonic": "КГР тоника", "eda_phasic": "КГР фазика",
+                  "ppg": "ФПГ", "hr": "ЧСС, уд/мин", "ppg_amp": "Ампл. пульса",
+                  "resp": "Дыхание", "mov": "Движение"}
+CHANNEL_ORDER = ["eda", "eda_phasic", "ppg", "hr", "ppg_amp", "resp", "mov"]
 
 
-def _channels(signals: pd.DataFrame) -> list[str]:
-    order = ["eda", "ppg", "resp", "mov"]
-    return [c for c in order if c in signals.columns]
+def _channels(signals: pd.DataFrame, channels=None) -> list[str]:
+    return [c for c in (channels or CHANNEL_ORDER) if c in signals.columns]
+
+
+def _base(ch: str) -> str:
+    """Исходный канал для производного ряда (артефакты берутся с него)."""
+    return "ppg" if ch in ("hr", "ppg_amp") else ch.split("_")[0]
 
 
 def _decimate(signals: pd.DataFrame, max_points: int) -> pd.DataFrame:
@@ -20,7 +27,7 @@ def _decimate(signals: pd.DataFrame, max_points: int) -> pd.DataFrame:
 
 
 def plot_session_mpl(signals, stimuli=None, artifacts=None, t_range=None, path=None,
-                     max_points: int = 40000):
+                     max_points: int = 40000, channels=None):
     """Статичный график всех каналов с маркерами стимулов и артефактами."""
     import matplotlib
     matplotlib.use("Agg")
@@ -35,7 +42,7 @@ def plot_session_mpl(signals, stimuli=None, artifacts=None, t_range=None, path=N
         if artifacts is not None:
             artifacts = artifacts[(artifacts["end"] >= lo) & (artifacts["start"] <= hi)]
     sig = _decimate(sig, max_points)
-    chans = _channels(sig)
+    chans = _channels(sig, channels)
     fig, axes = plt.subplots(len(chans), 1, sharex=True, figsize=(14, 2.2 * len(chans)))
     axes = np.atleast_1d(axes)
     for ax, ch in zip(axes, chans):
@@ -45,7 +52,7 @@ def plot_session_mpl(signals, stimuli=None, artifacts=None, t_range=None, path=N
             for _, s in stimuli.iterrows():
                 ax.axvline(s["onset"], color=TYPE_COLORS[s["type"]], lw=1, alpha=0.8)
         if artifacts is not None and len(artifacts):
-            for _, a in artifacts[artifacts["channel"] == ch].iterrows():
+            for _, a in artifacts[artifacts["channel"] == _base(ch)].iterrows():
                 ax.axvspan(a["start"], a["end"], color="orange", alpha=0.3, lw=0)
     if stimuli is not None:
         top = axes[0]
@@ -63,13 +70,14 @@ def plot_session_mpl(signals, stimuli=None, artifacts=None, t_range=None, path=N
     return fig
 
 
-def plot_session_plotly(signals, stimuli=None, artifacts=None, max_points: int = 60000):
+def plot_session_plotly(signals, stimuli=None, artifacts=None, max_points: int = 60000,
+                        channels=None):
     """Интерактивный график для Streamlit (масштабирование, подсказки)."""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
     sig = _decimate(signals, max_points)
-    chans = _channels(sig)
+    chans = _channels(sig, channels)
     fig = make_subplots(rows=len(chans), cols=1, shared_xaxes=True, vertical_spacing=0.02,
                         subplot_titles=[CHANNEL_LABELS.get(c, c) for c in chans])
     for i, ch in enumerate(chans, start=1):
@@ -77,7 +85,7 @@ def plot_session_plotly(signals, stimuli=None, artifacts=None, max_points: int =
                                    line=dict(width=1, color="black"), showlegend=False),
                       row=i, col=1)
         if artifacts is not None and len(artifacts):
-            for _, a in artifacts[artifacts["channel"] == ch].iterrows():
+            for _, a in artifacts[artifacts["channel"] == _base(ch)].iterrows():
                 fig.add_vrect(x0=a["start"], x1=a["end"], fillcolor="orange", opacity=0.3,
                               line_width=0, row=i, col=1)
     if stimuli is not None:

@@ -12,13 +12,29 @@ io:
 
 preprocessing:                     # ФТ-02 (реализация — день 2)
   analysis_fs: {eda: 32, resp: 32, ppg: 128}
-  eda: {lowpass_hz: 1.0, order: 4, phasic_method: highpass}
-  ppg: {band_hz: [0.5, 8.0], order: 2, hr_fs: 4}
+  eda:
+    lowpass_hz: 1.0
+    order: 4
+    # min_envelope — своё нелинейное разложение (см. ARCHITECTURE.md);
+    # highpass / smoothmedian из NeuroKit2 искажают реакции на синтетике
+    phasic_method: min_envelope
+    tonic_window_s: 20.0
+  ppg:
+    band_hz: [0.5, 8.0]
+    order: 2
+    hr_fs: 4                       # частота ряда ЧСС после интерполяции
+    hr_range_bpm: [35, 180]        # удары вне диапазона отбрасываются
+    hr_max_jump: 0.25              # отклонение от медианы 5 соседних ударов (доля)
   resp: {band_hz: [0.03, 1.0], order: 2}
-  artifacts:
-    eda_max_slope_us_per_s: 10.0   # скачок быстрее — физиологически невозможен
-    eda_range_us: [0.05, 60.0]     # вне диапазона / насыщение
-    mov_threshold: 3.0             # порог канала движения (в ед. СКО покоя)
+  artifacts:                       # правила (а)–(в) ФТ-02; высокая амплитуда — не артефакт
+    eda_max_slope_us_per_s: 10.0   # (а) скачок быстрее — физиологически невозможен (Kleckner 2018)
+    slope_window_s: 0.03           #     наклон по разности на этом шаге (не меньше 1 отсчёта)
+    eda_range_us: [0.05, 60.0]     # (в) вне диапазона / насыщение (границы включительно)
+    flatline_window_s: 0.5         # (в) «залипание» датчика: СКО в окне ниже порога
+    flatline_std: 1.0e-6
+    mov_rms_window_s: 0.5          # (б) скользящее СКО канала движения...
+    mov_threshold: 3.0             #     ...выше 3× медианного уровня покоя
+    pad_s: 0.25                    # расширение отмеченного участка с каждой стороны
   interpolation:
     max_gap_s: 1.0
     max_total_fraction: 0.02

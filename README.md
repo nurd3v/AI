@@ -29,9 +29,13 @@ python -m polygraph generate --scenario c_gt_r --seed 1 --noise moderate --out d
 python -m polygraph validate --signals examples/synthetic/r_gt_c_seed42/signals.csv \
                              --stimuli examples/synthetic/r_gt_c_seed42/stimuli.csv
 
-# Нарисовать сессию (весь отрезок или --start/--end)
+# Предобработка: фильтры, разметка артефактов, фазика КГР, ЧСС → папка с результатами
+python -m polygraph preprocess --signals .../signals.csv --out outputs/pre
+#   --artifacts my_artifacts.csv — заменить автоматическую разметку своей (ручной)
+
+# Нарисовать сессию (весь отрезок или --start/--end); --processed — после предобработки
 python -m polygraph plot --signals .../signals.csv --stimuli .../stimuli.csv \
-                         --artifacts .../truth_artifacts.csv --out session.png
+                         --processed --start 0 --end 300 --out session.png
 
 # Дашборд
 streamlit run app/streamlit_app.py
@@ -49,7 +53,11 @@ pytest --cov=polygraph
   `answer_time` (по умолчанию onset + 4 с), `chart` (по умолчанию 1), `text`.
 
 Синтетическая сессия — папка с файлами `signals.csv`, `stimuli.csv`,
-`truth_reactions.csv` (заложенные реакции), `truth_artifacts.csv`, `meta.json`.
+`truth_reactions.csv` (заложенные реакции), `truth_artifacts.csv`, `truth_hr.csv`
+(истинная ЧСС, 4 Гц), `meta.json`.
+
+Алгоритмы — [ARCHITECTURE.md](ARCHITECTURE.md), метрики — [RESULTS.md](RESULTS.md),
+ограничения — [LIMITATIONS.md](LIMITATIONS.md).
 
 ## Конфигурация
 
@@ -60,7 +68,8 @@ pytest --cov=polygraph
 ## Структура
 
 ```
-polygraph/      пакет: config, loaders (ввод), synth (генератор), viz (графики), cli
+polygraph/      пакет: config, loaders (ввод), synth (генератор), preprocess,
+                evaluation (сверка с истинной разметкой), viz (графики), cli
 app/            Streamlit-дашборд
 config/         default.yaml
 examples/       пример синтетической сессии
