@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from . import __version__
-from .config import config_hash, load_config
+from .config import config_hash, deep_merge, load_config
 from .loaders import STIMULI_COLUMNS, save_stimuli_csv
 
 SCENARIOS = ("r_gt_c", "c_gt_r", "equal")
@@ -105,6 +105,22 @@ def _schedule(S, rng) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=STIMULI_COLUMNS)
 
 
+def _apply_dropout(reactions: pd.DataFrame, dropout: dict, rng) -> pd.DataFrame:
+    """Обнуляет проявление реакции в части каналов (хотя бы один канал остаётся)."""
+    cols = {"eda": ["eda_amp_us"], "hr": ["hr_delta_bpm"], "ppg": ["ppg_amp_drop"],
+            "resp": ["resp_suppression", "resp_hold_s"]}
+    names = list(cols)
+    r = reactions.copy()
+    for i in r.index[r["present"]]:
+        drop = [rng.random() < dropout.get(ch, 0.0) for ch in names]
+        if all(drop):
+            drop[int(rng.integers(len(names)))] = False
+        for ch, d in zip(names, drop):
+            if d:
+                r.loc[i, cols[ch]] = 0.0
+    return r
+
+
 def _draw_reactions(stimuli, S, scenario, rng) -> pd.DataFrame:
     spec = S["scenarios"][scenario]
     E, P, R = S["eda"], S["ppg"], S["resp"]
@@ -138,16 +154,22 @@ def _draw_reactions(stimuli, S, scenario, rng) -> pd.DataFrame:
 
 
 def generate_session(scenario: str = "r_gt_c", seed: int = 0, cfg: dict | None = None,
-                     noise: str | None = None, artifacts: bool = True) -> SyntheticSession:
+                     noise: str | None = None, artifacts: bool = True,
+                     profile: str | None = None) -> SyntheticSession:
     """Генерирует одну сессию.
 
     scenario: r_gt_c («R > C»), c_gt_r («C > R»), equal («нет различий»).
     noise: low / moderate / high (по умолчанию — из конфигурации).
+    profile: None/"default" или имя из synth.profiles (например, "hard").
     """
     if scenario not in SCENARIOS:
         raise ValueError(f"Неизвестный сценарий {scenario!r}; допустимо: {SCENARIOS}")
     cfg = cfg or load_config()
     S = cfg["synth"]
+    if profile and profile != "default":
+        if profile not in S.get("profiles", {}):
+            raise ValueError(f"Неизвестный профиль {profile!r}; допустимо: {list(S['profiles'])}")
+        S = deep_merge(S, S["profiles"][profile])
     rng = np.random.default_rng(seed)
     fs = float(S["fs"])
     noise = noise or S["noise"]["level"]
@@ -155,6 +177,10 @@ def generate_session(scenario: str = "r_gt_c", seed: int = 0, cfg: dict | None =
 
     stimuli = _schedule(S, rng)
     reactions = _draw_reactions(stimuli, S, scenario, rng)
+    if any(v > 0 for v in S.get("channel_dropout", {}).values()):
+        # отдельный генератор: профиль по умолчанию воспроизводится бит в бит
+        reactions = _apply_dropout(reactions, S["channel_dropout"],
+                                   np.random.default_rng([seed, 1]))
     duration = float(stimuli["onset"].iloc[-1] + S["tail_s"])
     n = int(round(duration * fs))
     t = np.arange(n) / fs
@@ -240,6 +266,7 @@ def generate_session(scenario: str = "r_gt_c", seed: int = 0, cfg: dict | None =
     art_df = pd.DataFrame(art_rows, columns=["type", "channel", "start", "end"])
     meta = {
         "generator": "polygraph.synth", "version": __version__, "scenario": scenario,
+        "profile": profile or "default",
         "seed": int(seed), "noise": noise, "fs": fs, "duration_s": duration,
         "n_stimuli": len(stimuli), "n_reactions": int(reactions["present"].sum()),
         "synth_config_hash": config_hash(S),

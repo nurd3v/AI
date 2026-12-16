@@ -4,7 +4,8 @@
   validate  — загрузить и проверить файлы сигналов и стимулов
   preprocess — предобработка: обработанные ряды, таблица артефактов, отчёт
   features  — признаки реакций: таблица «стимул × признак» (CSV)
-  run       — полный анализ: предобработка → признаки → сравнительный скоринг
+  run       — полный анализ: предобработка → признаки → скоринг → вероятность ML
+  train     — обучить ML-модель на синтетике (с базовыми решениями и отчётом)
   plot      — нарисовать сессию в PNG (--processed — после предобработки)
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ def _cmd_generate(a) -> int:
     from .synth import generate_session
     cfg = load_config(a.config)
     s = generate_session(a.scenario, seed=a.seed, cfg=cfg, noise=a.noise,
-                         artifacts=not a.no_artifacts)
+                         artifacts=not a.no_artifacts, profile=a.profile)
     out = s.save(a.out)
     m = s.meta
     print(f"Сессия сохранена в {out}: сценарий {m['scenario']}, seed {m['seed']}, "
@@ -128,10 +129,30 @@ def _cmd_run(a) -> int:
         print(f"  {q.question_id}: сумма {q.total:+.0f} по {q.n_scored} баллам — "
               f"{CATEGORY_LABELS[q.category]}")
     print(f"Тест: сумма {sc.total:+.0f} — {CATEGORY_LABELS[sc.category]}")
+    if res.ml_proba is not None:
+        att = res.results_table().query("attention")
+        print(f"ML: вероятность реакции рассчитана; требуют внимания: {len(att)}")
+        for r in att.itertuples():
+            print(f"  {r.question_id} (предъявл. {r.chart}): ML {r.ml_proba * 100:.0f}% при "
+                  f"«{CATEGORY_LABELS[r.category]}»")
     for w in res.warnings:
         print(f"Предупреждение: {w}")
     print(f"\nРезультаты: {out}")
     return 0
+
+
+def _cmd_train(a) -> int:
+    from .ml import report_table, train_command
+    cfg = load_config(a.config)
+    model_path = a.model or cfg["ml"]["model_path"]
+    rep = train_command(cfg, model_path, a.report, a.dataset, a.reuse, a.sessions)
+    print(report_table(rep).to_string(index=False))
+    fm = rep["final_model"]
+    print(f"\nПринята (лучше всех базовых решений): {'да' if rep['accepted'] else 'НЕТ'}; "
+          f"цель F1 ≥ {rep['target_f1']}: {'да' if rep['meets_target'] else 'НЕТ'}")
+    print(f"Модель: {model_path} (параметры {fm['best_params']}), отчёт: {a.report}, "
+          f"{rep['elapsed_s']} с")
+    return 0 if rep["accepted"] else 1
 
 
 def _cmd_plot(a) -> int:
@@ -159,8 +180,17 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--seed", type=int, default=42)
     g.add_argument("--noise", choices=["low", "moderate", "high"])
     g.add_argument("--no-artifacts", action="store_true")
+    g.add_argument("--profile", default="default", help="профиль генератора: default, hard")
     g.add_argument("--out", required=True, help="папка для файлов сессии")
     g.set_defaults(func=_cmd_generate)
+
+    t = sub.add_parser("train", help="обучить ML-модель на синтетике")
+    t.add_argument("--sessions", type=int, help="сессий на сценарий (по умолчанию из конфига)")
+    t.add_argument("--model", help="куда сохранить модель (по умолчанию ml.model_path)")
+    t.add_argument("--report", default="reports/ml_report.json")
+    t.add_argument("--dataset", default="data/ml_dataset.csv", help="кэш датасета")
+    t.add_argument("--reuse", action="store_true", help="использовать сохранённый датасет")
+    t.set_defaults(func=_cmd_train)
 
     for name, func, hlp in (("validate", _cmd_validate, "проверить входные файлы"),
                             ("preprocess", _cmd_preprocess, "предобработка сигналов"),

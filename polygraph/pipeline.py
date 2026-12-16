@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from . import __version__
@@ -17,7 +18,8 @@ from .config import config_hash
 from .features import extract_features, windows_warnings
 from .loaders import Recording
 from .preprocess import Processed, process
-from .scoring import CATEGORY_LABELS, ScoringResult, score_session
+from .scoring import (CATEGORY_LABELS, NOT_SIGNIFICANT, SIGNIFICANT, ScoringResult,
+                      score_session)
 
 DISCLAIMER = ("Результат автоматизированного вспомогательного анализа физиологических реакций. "
               "Не является заключением о правдивости и не имеет юридической силы. "
@@ -35,11 +37,24 @@ class PipelineResult:
     warnings: list[str] = field(default_factory=list)
     elapsed_s: float = 0.0
     created: str = ""
+    ml_proba: np.ndarray | None = None      # вероятность стрессовой реакции, 0…1
+    ml_info: dict | None = None             # сведения о модели (без самой модели)
 
     def results_table(self) -> pd.DataFrame:
-        """Таблица ФТ-06: стимул → тип → признаки → балл → категория (ML — позже)."""
+        """Таблица ФТ-06: стимул → тип → признаки → балл → вероятность ML → категория
+        и пометка «требует внимания» при расхождении ML и сравнительного балла."""
         st = self.scoring.stimuli[["stim_idx", "chart_score", "question_total", "category"]]
-        return self.features.merge(st, on="stim_idx", how="left")
+        t = self.features.merge(st, on="stim_idx", how="left")
+        art = t[[c for c in t.columns if c.startswith("art_")]].any(axis=1)
+        if self.ml_proba is not None:
+            M = self.cfg["ml"]
+            t["ml_proba"] = self.ml_proba
+            t["ml_unreliable"] = art.to_numpy()      # признаки окна задеты артефактом
+            t["attention"] = (((t["category"] == NOT_SIGNIFICANT) & (t["ml_proba"] > M["attention_high"]))
+                              | ((t["category"] == SIGNIFICANT) & (t["ml_proba"] < M["attention_low"])))
+        else:
+            t["ml_proba"], t["ml_unreliable"], t["attention"] = np.nan, art.to_numpy(), False
+        return t
 
     def summary(self) -> dict:
         sc = self.scoring
@@ -61,6 +76,11 @@ class PipelineResult:
                  "n_excluded": int(r.n_excluded), "category": r.category,
                  "category_label": CATEGORY_LABELS[r.category]}
                 for r in sc.questions.itertuples()],
+            "ml_model": self.ml_info,
+            "ml_attention": [
+                {"question_id": r.question_id, "chart": int(r.chart),
+                 "ml_proba": round(float(r.ml_proba), 3), "category": r.category}
+                for r in self.results_table().query("attention").itertuples()],
             "warnings": self.warnings,
             "elapsed_s": round(self.elapsed_s, 2),
             "disclaimer": DISCLAIMER,
@@ -78,9 +98,22 @@ class PipelineResult:
         return out
 
 
+_MODEL_CACHE: dict = {}
+
+
+def _auto_model(cfg: dict):
+    from .ml import load_model
+    path = cfg["ml"]["model_path"]
+    if path not in _MODEL_CACHE:
+        _MODEL_CACHE[path] = load_model(path)
+    return _MODEL_CACHE[path]
+
+
 def run_pipeline(rec: Recording, stimuli: pd.DataFrame, cfg: dict,
-                 artifacts: pd.DataFrame | None = None) -> PipelineResult:
-    """Полный анализ сессии. artifacts — исправленная вручную таблица артефактов (или None)."""
+                 artifacts: pd.DataFrame | None = None, ml_model="auto") -> PipelineResult:
+    """Полный анализ сессии. artifacts — исправленная вручную таблица артефактов (или None).
+    ml_model: "auto" — модель из cfg.ml.model_path (если обучена), None — без ML,
+    либо загруженный пакет модели (ml.load_model)."""
     t0 = time.perf_counter()
     proc = process(rec, cfg, artifacts=artifacts)
     feats = extract_features(proc, stimuli, cfg)
@@ -93,5 +126,17 @@ def run_pipeline(rec: Recording, stimuli: pd.DataFrame, cfg: dict,
     n_exc = int((scoring.pairs["excluded"] != "").sum())
     if n_exc:
         warns.append(f"Из скоринга исключено пар R–C по компонентам: {n_exc} (артефакты / нет C).")
+    bundle = _auto_model(cfg) if isinstance(ml_model, str) else ml_model
+    proba = info = None
+    if bundle is not None:
+        from .ml import predict_proba
+        proba = predict_proba(bundle, feats)
+        info = {k: bundle.get(k) for k in ("software_version", "created", "config_hash",
+                                           "n_sessions", "best_params", "data")}
+        info["cv_f1_macro"] = bundle.get("cv_report", {}).get("models", {}).get(
+            "lgbm", {}).get("mean", {}).get("f1_macro")
+    elif ml_model == "auto":
+        warns.append("ML-модель не обучена (python -m polygraph train) — вероятность не показана.")
     return PipelineResult(rec, stimuli, proc, feats, scoring, cfg, warns,
-                          time.perf_counter() - t0, datetime.now().isoformat(timespec="seconds"))
+                          time.perf_counter() - t0, datetime.now().isoformat(timespec="seconds"),
+                          proba, info)

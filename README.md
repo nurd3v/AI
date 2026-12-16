@@ -40,6 +40,13 @@ python -m polygraph features --signals .../signals.csv --stimuli .../stimuli.csv
 python -m polygraph run --signals .../signals.csv --stimuli .../stimuli.csv --out outputs/run1
 #   → features.csv, scoring_pairs.csv, scoring_questions.csv, artifacts.csv, summary.json
 
+# Обучить ML-модель на синтетике (≈ 2 мин): датасет → CV с базовыми решениями → модель
+python -m polygraph train            # → models/stress_lgbm.joblib, reports/ml_report.json
+#   --reuse — взять уже собранный data/ml_dataset.csv; --sessions N — сессий на сценарий
+
+# Сгенерировать «трудную» сессию: реакция не во всех каналах, крупные спонтанные реакции
+python -m polygraph generate --scenario r_gt_c --seed 1 --profile hard --out data/hard_1
+
 # Нарисовать сессию (весь отрезок или --start/--end); --processed — после предобработки
 python -m polygraph plot --signals .../signals.csv --stimuli .../stimuli.csv \
                          --processed --start 0 --end 300 --out session.png
@@ -76,10 +83,12 @@ pytest --cov=polygraph
 
 ```
 polygraph/      пакет: config, loaders (ввод), synth (генератор), preprocess, features,
-                scoring (R vs C), pipeline (сквозной анализ),
+                scoring (R vs C), ml (LightGBM + базовые решения), pipeline (сквозной анализ),
                 evaluation (сверка с истинной разметкой), viz (графики), cli
 app/            Streamlit-дашборд
 config/         default.yaml
 examples/       пример синтетической сессии
+models/         обученная ML-модель
+reports/        отчёт по метрикам ML
 tests/          pytest
 ```

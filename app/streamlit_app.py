@@ -1,7 +1,7 @@
 """Дашборд специалиста.
 
-Готово: загрузка/генерация, предобработка, признаки, сравнительный скоринг.
-Дальше: ML + SHAP (дни 6–7), ручные правки (день 8), PDF-протокол (день 9).
+Готово: загрузка/генерация, предобработка, признаки, сравнительный скоринг, вероятность ML.
+Дальше: SHAP, ручные правки, PDF-протокол.
 
 Запуск: streamlit run app/streamlit_app.py
 """
@@ -52,6 +52,11 @@ def _analyse(signals, fs, stimuli, source_name, sha256):
     res = run_pipeline(rec, stimuli, load_config())
     return (res.processed.display_frame(), res.processed.artifacts, res.processed.report,
             res.results_table(), res.scoring.pairs, res.scoring.questions, res.summary())
+
+
+ML_NOTE = ("Вероятность ML — дополнительный показатель «есть ли в окне стрессовая реакция» "
+           "(модель обучена только на синтетических данных; метрики не характеризуют точность "
+           "выявления обмана). Итоговая категория определяется сравнительным баллом.")
 
 
 # ------------------------------------------------------------------ данные
@@ -105,6 +110,10 @@ st.caption("Отрицательная сумма — реакции на про
            "о правдивости. Пороги условные (см. ARCHITECTURE.md).")
 for w in summary["warnings"]:
     st.warning(w)
+if summary["ml_attention"]:
+    st.error("Требуют внимания (ML и сравнительный балл расходятся): " + ", ".join(
+        f"{a['question_id']} (предъявл. {a['chart']}, ML {a['ml_proba'] * 100:.0f}%)"
+        for a in summary["ml_attention"]))
 
 # ------------------------------------------------------------------ график
 if view_mode == "После предобработки":
@@ -126,6 +135,8 @@ cols = {"question_id": "Вопрос", "type": "Тип", "chart": "Предъя�
         "resp_suppression": "Подавл. дыхания", "chart_score": "Балл предъявл.",
         "question_total": "Сумма вопроса"}
 view = table[list(cols)].rename(columns=cols)
+view["ML, %"] = (table["ml_proba"] * 100).round(0)
+view["Внимание"] = table["attention"].map({True: "⚠ требует внимания", False: ""})
 view["Тип"] = view["Тип"].map(lambda t: f"{t} — {TYPE_NAMES[t]}")
 view["Категория"] = table["category"].map(lambda c: CATEGORY_LABELS.get(c, "—"))
 view["Артефакт"] = table[[c for c in table.columns if c.startswith("art_")]].apply(
@@ -135,6 +146,8 @@ styled = view.round(3).style.map(
     lambda v: f"background-color:{_color[v]};color:white" if v in _color else "",
     subset=["Категория"])
 st.dataframe(styled, hide_index=True, width="stretch")
+st.caption(ML_NOTE + " «Требует внимания»: ML > 70 % при «не преобладает» или ML < 30 % "
+           "при «значимая». Для строк с артефактом вероятность ML недостоверна.")
 
 with st.expander("Пары R–C по компонентам (как получен балл)"):
     pv = pairs.assign(component=pairs["component"].map(COMPONENT_LABELS)).rename(columns={

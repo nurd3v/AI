@@ -75,7 +75,7 @@ def evaluate_detection(features: pd.DataFrame, truth_reactions: pd.DataFrame,
                                          "hr_delta_bpm", "ppg_amp_drop", "resp_suppression"]],
                         on="stim_idx", suffixes=("", "_true"))
     ok = ~df["art_eda"]
-    planted = df[ok & df["present"]]
+    planted = df[ok & df["present"] & (df["eda_amp_us"] > 0)]   # реакция проявлена в КГР
     lat_err = (planted["eda_latency"] - planted["eda_latency_s"]).abs()
     hit = planted["eda_detected"] & (lat_err <= latency_tol_s)
     empty = df[ok & ~df["present"]]

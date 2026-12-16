@@ -70,8 +70,26 @@ scoring:                           # ФТ-04
 
 ml:                                # ФТ-05
   random_seed: 42
-  attention_high: 0.70
-  attention_low: 0.30
+  attention_high: 0.70             # ML > 70 % при «не преобладает» → «требует внимания»
+  attention_low: 0.30              # ML < 30 % при «значимая» → «требует внимания»
+  model_path: models/stress_lgbm.joblib
+  # Обучающая синтетика: сессий на сценарий, шум выбирается по кругу
+  train_sessions_per_scenario: 30
+  train_seed_start: 10000          # не пересекается с seed примеров и тестов
+  train_noise: [low, moderate, high]
+  train_profiles: [default, hard]  # чередуются по сессиям
+  outer_folds: 5                   # GroupKFold по сессиям
+  inner_folds: 3                   # подбор гиперпараметров только внутри обучающей части
+  lgbm_grid:
+    num_leaves: [7, 15]
+    n_estimators: [100, 300]
+    learning_rate: [0.05]
+    min_child_samples: [10, 30]
+  # Признаки модели (тип вопроса намеренно не используется)
+  features: [eda_detected, eda_amp, eda_latency, eda_rise, eda_half_recovery, eda_duration,
+             eda_area, hr_delta_mean, hr_delta_max, ppg_amp_drop, resp_rll_ratio,
+             resp_suppression, resp_amp_ratio, resp_max_interval,
+             eda_amp_z, hr_delta_max_z, ppg_amp_drop_z, resp_suppression_z]
 
 synth:                             # 9.2
   fs: 128                          # одна частота на все каналы (CSV)
@@ -89,6 +107,14 @@ synth:                             # 9.2
     c_gt_r:  {R: {p: 0.70, strength: 0.40}, C: {p: 0.95, strength: 1.0}, N: {p: 0.25, strength: 0.25}, O: {p: 0.3, strength: 0.3}}
     equal:   {R: {p: 0.85, strength: 0.70}, C: {p: 0.85, strength: 0.70}, N: {p: 0.25, strength: 0.25}, O: {p: 0.3, strength: 0.3}}
   strength_jitter_sigma: 0.25      # логнормальный разброс силы
+  # Вероятность, что канал НЕ проявит заложенную реакцию (хотя бы один канал всегда проявляет)
+  channel_dropout: {eda: 0.0, hr: 0.0, ppg: 0.0, resp: 0.0}
+  # Профили — наборы переопределений секции synth (generate --profile hard)
+  profiles:
+    hard:                          # реалистичнее и труднее: реакция не во всех каналах,
+      strength_jitter_sigma: 0.5   # крупные спонтанные реакции КГР, больший разброс силы
+      channel_dropout: {eda: 0.2, hr: 0.3, ppg: 0.3, resp: 0.4}
+      eda: {spontaneous_per_min: 3.0, spontaneous_amp_us: [0.05, 0.4]}
   habituation: 0.85                # множитель силы на каждое следующее предъявление
   eda:
     tonic_us: [3.0, 8.0]
