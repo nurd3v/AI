@@ -1,0 +1,9 @@
+[project]
+name = "polygraph-mvp"
+version = "0.1.0"
+description = "Вспомогательный анализ физиологических реакций в полиграфологических исследованиях (MVP)"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

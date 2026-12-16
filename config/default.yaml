@@ -1,0 +1,91 @@
+# Параметры конвейера. Значения по умолчанию взяты из ТЗ v1.1.
+# Любой параметр можно переопределить своим YAML: --config my.yaml
+
+io:
+  # Сопоставление имён колонок CSV с типами каналов (регистр не важен)
+  channel_aliases:
+    eda: [eda, gsr, kgr, кгр, scr]
+    ppg: [ppg, bvp, pulse, фпг]
+    resp: [resp, rsp, breath, дыхание]
+    mov: [mov, acc, motion, emg]
+  default_answer_delay_s: 4.0      # answer_time = onset + 4 с, если не задан
+
+preprocessing:                     # ФТ-02 (реализация — день 2)
+  analysis_fs: {eda: 32, resp: 32, ppg: 128}
+  eda: {lowpass_hz: 1.0, order: 4, phasic_method: highpass}
+  ppg: {band_hz: [0.5, 8.0], order: 2, hr_fs: 4}
+  resp: {band_hz: [0.03, 1.0], order: 2}
+  artifacts:
+    eda_max_slope_us_per_s: 10.0   # скачок быстрее — физиологически невозможен
+    eda_range_us: [0.05, 60.0]     # вне диапазона / насыщение
+    mov_threshold: 3.0             # порог канала движения (в ед. СКО покоя)
+  interpolation:
+    max_gap_s: 1.0
+    max_total_fraction: 0.02
+
+features:                          # ФТ-03
+  pre_window_s: [-2.0, 0.0]
+  post_window_s: [0.0, 15.0]
+  eda_latency_s: [0.5, 5.0]
+  eda_min_amplitude_us: 0.02
+  resp_window_s: [0.0, 10.0]
+
+scoring:                           # ФТ-04
+  ratio_threshold: 1.25
+  category_thresholds: {significant_max: -3, not_significant_min: 3}
+
+ml:                                # ФТ-05
+  random_seed: 42
+  attention_high: 0.70
+  attention_low: 0.30
+
+synth:                             # 9.2
+  fs: 128                          # одна частота на все каналы (CSV)
+  charts: 3
+  # CQT-подобная последовательность одного предъявления
+  question_sequence: [N1, N2, C1, R1, N3, C2, R2, C3, R3]
+  isi_s: [22.0, 30.0]              # интервал между стимулами
+  lead_in_s: 30.0                  # тишина до первого стимула
+  chart_pause_s: 40.0              # пауза между предъявлениями
+  tail_s: 30.0
+  answer_delay_s: [2.5, 4.0]
+  # Сила реакций по сценариям: p — вероятность реакции, strength — относительная сила
+  scenarios:
+    r_gt_c:  {R: {p: 0.95, strength: 1.0}, C: {p: 0.70, strength: 0.40}, N: {p: 0.25, strength: 0.25}, O: {p: 0.3, strength: 0.3}}
+    c_gt_r:  {R: {p: 0.70, strength: 0.40}, C: {p: 0.95, strength: 1.0}, N: {p: 0.25, strength: 0.25}, O: {p: 0.3, strength: 0.3}}
+    equal:   {R: {p: 0.85, strength: 0.70}, C: {p: 0.85, strength: 0.70}, N: {p: 0.25, strength: 0.25}, O: {p: 0.3, strength: 0.3}}
+  strength_jitter_sigma: 0.25      # логнормальный разброс силы
+  habituation: 0.85                # множитель силы на каждое следующее предъявление
+  eda:
+    tonic_us: [3.0, 8.0]
+    tonic_drift_us: 0.4            # амплитуда медленного дрейфа
+    tonic_drift_period_s: [200, 900]
+    scr_amp_us_at_strength_1: 0.8
+    latency_s: [1.0, 4.0]
+    rise_s: [1.0, 3.0]
+    decay_s: [5.0, 15.0]
+    spontaneous_per_min: 1.0       # неспецифические реакции
+    spontaneous_amp_us: [0.02, 0.10]
+  ppg:
+    hr_bpm: [60.0, 80.0]
+    hr_delta_bpm_at_strength_1: 8.0
+    amp_drop_at_strength_1: 0.35   # относительное падение амплитуды волны
+  resp:
+    rate_bpm: [12.0, 18.0]
+    suppression_at_strength_1: 0.6 # относительное падение амплитуды дыхания
+    hold_prob_at_strength_1: 0.4   # вероятность задержки дыхания
+    hold_s: [3.0, 6.0]
+  noise:                           # уровень шума: low / moderate / high
+    level: moderate
+    levels: {low: 0.5, moderate: 1.0, high: 2.0}
+    eda_sd_us: 0.01
+    ppg_sd: 0.03
+    resp_sd: 0.03
+  artifacts:
+    movement_per_10min: 1.0
+    saturation_per_10min: 0.3
+    gap_per_10min: 0.5
+    gap_s: [0.2, 0.8]
+    movement_s: [1.0, 3.0]
+    saturation_s: [2.0, 5.0]
+    saturation_value_us: 60.0      # потолок датчика КГР

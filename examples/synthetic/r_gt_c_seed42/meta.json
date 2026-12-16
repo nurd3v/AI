@@ -1,0 +1,12 @@
+{
+  "generator": "polygraph.synth",
+  "version": "0.1.0",
+  "scenario": "r_gt_c",
+  "seed": 42,
+  "noise": "moderate",
+  "fs": 128.0,
+  "duration_s": 817.9833306381912,
+  "n_stimuli": 27,
+  "n_reactions": 17,
+  "synth_config_hash": "dfc710e6d2ee"
+}

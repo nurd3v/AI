@@ -1,0 +1,12 @@
+type,channel,start,end
+movement,eda,317.653,319.942
+movement,ppg,317.653,319.942
+movement,resp,317.653,319.942
+movement,mov,317.653,319.942
+movement,eda,349.123,350.981
+movement,ppg,349.123,350.981
+movement,resp,349.123,350.981
+movement,mov,349.123,350.981
+gap,resp,128.617,129.156
+gap,resp,418.982,419.326
+gap,eda,532.867,533.119
