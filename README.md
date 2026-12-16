@@ -33,6 +33,13 @@ python -m polygraph validate --signals examples/synthetic/r_gt_c_seed42/signals.
 python -m polygraph preprocess --signals .../signals.csv --out outputs/pre
 #   --artifacts my_artifacts.csv — заменить автоматическую разметку своей (ручной)
 
+# Признаки реакций: таблица «стимул × признак»
+python -m polygraph features --signals .../signals.csv --stimuli .../stimuli.csv --out outputs/features.csv
+
+# Полный анализ: предобработка → признаки → сравнительный скоринг R vs C
+python -m polygraph run --signals .../signals.csv --stimuli .../stimuli.csv --out outputs/run1
+#   → features.csv, scoring_pairs.csv, scoring_questions.csv, artifacts.csv, summary.json
+
 # Нарисовать сессию (весь отрезок или --start/--end); --processed — после предобработки
 python -m polygraph plot --signals .../signals.csv --stimuli .../stimuli.csv \
                          --processed --start 0 --end 300 --out session.png
@@ -68,7 +75,8 @@ pytest --cov=polygraph
 ## Структура
 
 ```
-polygraph/      пакет: config, loaders (ввод), synth (генератор), preprocess,
+polygraph/      пакет: config, loaders (ввод), synth (генератор), preprocess, features,
+                scoring (R vs C), pipeline (сквозной анализ),
                 evaluation (сверка с истинной разметкой), viz (графики), cli
 app/            Streamlit-дашборд
 config/         default.yaml

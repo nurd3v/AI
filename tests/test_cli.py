@@ -37,3 +37,16 @@ def test_preprocess_and_processed_plot(tmp_path, capsys):
                  "--out", str(tmp_path / "pre2")]) == 0
     lines = (tmp_path / "pre2" / "artifacts.csv").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2 and lines[1].startswith("manual,eda,10")
+
+
+def test_features_command(tmp_path, capsys):
+    import pandas as pd
+    out = tmp_path / "s"
+    main(["generate", "--scenario", "c_gt_r", "--seed", "3", "--out", str(out)])
+    sig = ["--signals", str(out / "signals.csv")]
+    assert main(["features", *sig, "--out", str(tmp_path / "f.csv")]) == 2   # нет стимулов
+    assert main(["features", *sig, "--stimuli", str(out / "stimuli.csv"),
+                 "--out", str(tmp_path / "f.csv")]) == 0
+    assert "Реакции КГР по типам" in capsys.readouterr().out
+    f = pd.read_csv(tmp_path / "f.csv")
+    assert len(f) == 27 and "eda_amp" in f.columns

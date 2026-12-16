@@ -60,3 +60,47 @@ def evaluate_preprocessing(truth_artifacts: pd.DataFrame, truth_reactions: pd.Da
     if proc.beats is not None and len(proc.beats):
         res["beats_valid_fraction"] = float(proc.beats["valid"].mean())
     return res
+
+
+def evaluate_detection(features: pd.DataFrame, truth_reactions: pd.DataFrame,
+                       latency_tol_s: float = 0.5) -> dict:
+    """Метрика раздела 7 ТЗ: доля заложенных реакций КГР, найденных с ошибкой
+    латентности ≤ latency_tol_s. Стимулы с артефактом КГР исключаются.
+
+    Дополнительно: ложные срабатывания (реакция найдена там, где не заложена — обычно
+    это спонтанные реакции генератора) и согласие остальных признаков с истиной
+    (ранговая корреляция Спирмена по стимулам без артефактов канала).
+    """
+    df = features.merge(truth_reactions[["stim_idx", "present", "eda_latency_s", "eda_amp_us",
+                                         "hr_delta_bpm", "ppg_amp_drop", "resp_suppression"]],
+                        on="stim_idx", suffixes=("", "_true"))
+    ok = ~df["art_eda"]
+    planted = df[ok & df["present"]]
+    lat_err = (planted["eda_latency"] - planted["eda_latency_s"]).abs()
+    hit = planted["eda_detected"] & (lat_err <= latency_tol_s)
+    empty = df[ok & ~df["present"]]
+    res = {
+        "n_planted": int(len(planted)),
+        "detected": float(planted["eda_detected"].mean()) if len(planted) else np.nan,
+        "detected_latency_ok": float(hit.mean()) if len(planted) else np.nan,
+        "latency_mae_s": float(lat_err[planted["eda_detected"]].mean()),
+        "amp_ratio_median": float((planted["eda_amp"] / planted["eda_amp_us"])
+                                  [planted["eda_detected"]].median()),
+        "false_detection_rate": float(empty["eda_detected"].mean()) if len(empty) else np.nan,
+    }
+
+    def spearman(col_est, col_true, art):
+        sub = df[~df[art] & df[col_est].notna()] if art in df else df[df[col_est].notna()]
+        if len(sub) < 3:
+            return np.nan
+        return float(sub[col_est].rank().corr(sub[col_true].rank()))
+
+    res["rho_eda_amp"] = spearman("eda_amp", "eda_amp_us", "art_eda")
+    if "hr_delta_mean" in df:
+        res["rho_hr_delta_mean"] = spearman("hr_delta_mean", "hr_delta_bpm", "art_ppg")
+        res["rho_hr_delta_max"] = spearman("hr_delta_max", "hr_delta_bpm", "art_ppg")
+        res["rho_ppg_amp_drop"] = spearman("ppg_amp_drop", "ppg_amp_drop_true", "art_ppg")
+    if "resp_suppression" in df:
+        res["rho_resp_suppression"] = spearman("resp_suppression", "resp_suppression_true",
+                                               "art_resp")
+    return res

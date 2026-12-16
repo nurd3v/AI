@@ -39,16 +39,34 @@ preprocessing:                     # ФТ-02 (реализация — день 
     max_gap_s: 1.0
     max_total_fraction: 0.02
 
-features:                          # ФТ-03
-  pre_window_s: [-2.0, 0.0]
-  post_window_s: [0.0, 15.0]
-  eda_latency_s: [0.5, 5.0]
+features:                          # ФТ-03; окна — относительно onset, с
+  pre_window_s: [-2.0, 0.0]        # до-стимульное окно (КГР)
+  cardio_pre_window_s: [-5.0, 0.0] # пульс: 2 с — это ~2 удара, слишком шумно
+  resp_pre_window_s: [-8.0, 0.0]   # дыхание: 2 с меньше одного дыхательного цикла
+  post_window_s: [0.0, 15.0]       # обрезается, если следующий стимул раньше
+  eda_latency_s: [0.5, 5.0]        # начало реакции КГР
   eda_min_amplitude_us: 0.02
-  resp_window_s: [0.0, 10.0]
+  eda_onset_slope_frac: 0.3        # начало = рост достиг 30 % максимальной скорости фронта
+  eda_recovery_max_s: 30.0         # поиск 50 %-восстановления после пика
+  ppg_amp_smooth_s: 2.0            # сглаживание ряда амплитуды пульса
+  resp_window_s: [0.0, 10.0]       # длина линии дыхания
+  resp_min_breath_s: 1.5           # минимальный интервал между вдохами
 
 scoring:                           # ФТ-04
-  ratio_threshold: 1.25
+  ratio_threshold: 1.25            # канальный балл ±1, если отношение C/R вне [1/1.25, 1.25]
+  # Компоненты скоринга: признак реакции и нижняя граница (чтобы ln(C/R) был определён
+  # при отсутствии реакции). inverse: true — реакция тем сильнее, чем меньше признак.
+  components:
+    eda:  {feature: eda_amp,        floor: 0.02, artifact: art_eda}   # мкСм
+    hr:   {feature: hr_delta_max,   floor: 1.0,  artifact: art_ppg}   # уд/мин
+    vaso: {feature: ppg_amp_drop,   floor: 0.03, artifact: art_ppg}   # доля
+    resp: {feature: resp_rll_ratio, inverse: true, artifact: art_resp}
+  # Категория вопроса R — по сумме баллов за все компоненты и предъявления
   category_thresholds: {significant_max: -3, not_significant_min: 3}
+  # Категория теста в целом — по сумме по всем вопросам R. per_question: true — пороги
+  # умножаются на число вопросов R («в среднем ±3 на вопрос»); без этого ±3 на сумму
+  # из ~36 баллов слишком мягко (на синтетике «нет различий» → «значимая» в 17 % сессий)
+  test_thresholds: {significant_max: -3, not_significant_min: 3, per_question: true}
 
 ml:                                # ФТ-05
   random_seed: 42
