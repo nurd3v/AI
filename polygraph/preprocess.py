@@ -306,7 +306,7 @@ def process(rec: Recording, cfg: dict, artifacts: pd.DataFrame | None = None) ->
     hr_df = beats = None
 
     for ch in rec.channels:
-        mask = intervals_mask(artifacts, ch, t_src)
+        mask = intervals_mask(artifacts, ch, t_src)       # NaN bridge перекрывает всегда
         x = bridge(filled[ch], mask)
         fs_a = float(P["analysis_fs"].get(ch, 32))
         if ch == "eda":
@@ -340,4 +340,7 @@ def process(rec: Recording, cfg: dict, artifacts: pd.DataFrame | None = None) ->
                 })
             report["beats"] = {"n": int(len(beats)), "valid": int(beats["valid"].sum())}
 
+    for ch in rec.channels:                    # доля по фактически применённой таблице
+        sub = artifacts[artifacts["channel"] == ch]
+        report.setdefault("artifact_fraction", {})[ch] = float((sub["end"] - sub["start"]).sum() / dur)
     return Processed(chans, hr_df, beats, artifacts.reset_index(drop=True), report, dur)

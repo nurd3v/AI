@@ -5,6 +5,7 @@
   preprocess — предобработка: обработанные ряды, таблица артефактов, отчёт
   features  — признаки реакций: таблица «стимул × признак» (CSV)
   run       — полный анализ: предобработка → признаки → скоринг → вероятность ML
+              (--pdf — PDF-протокол, --edits — ручные правки из дашборда)
   train     — обучить ML-модель на синтетике (с базовыми решениями и отчётом)
   plot      — нарисовать сессию в PNG (--processed — после предобработки)
 """
@@ -15,7 +16,7 @@ import sys
 from pathlib import Path
 
 from .config import load_config
-from .loaders import DataValidationError, load_signals_csv, load_stimuli_csv
+from .loaders import DataValidationError, load_signals, load_stimuli_csv
 
 
 def _cmd_generate(a) -> int:
@@ -24,6 +25,11 @@ def _cmd_generate(a) -> int:
     s = generate_session(a.scenario, seed=a.seed, cfg=cfg, noise=a.noise,
                          artifacts=not a.no_artifacts, profile=a.profile)
     out = s.save(a.out)
+    if a.edf:
+        from .edf import write_edf
+        rates = {c: a.edf_slow_hz for c in ("eda", "resp", "mov")} if a.edf_slow_hz else None
+        write_edf(out / "session.edf", s.signals, s.fs, s.stimuli, rates=rates)
+        print(f"EDF+ (стимулы — аннотациями): {out / 'session.edf'}")
     m = s.meta
     print(f"Сессия сохранена в {out}: сценарий {m['scenario']}, seed {m['seed']}, "
           f"шум {m['noise']}, {m['duration_s']:.0f} с, {m['n_stimuli']} стимулов, "
@@ -31,13 +37,23 @@ def _cmd_generate(a) -> int:
     return 0
 
 
+NO_STIMULI = ("Ошибка: для {} нужна разметка стимулов: --stimuli CSV или аннотации EDF+ "
+              "в формате «R5;R;2».")
+
+
 def _load(a):
     cfg = load_config(a.config)
-    rec = load_signals_csv(a.signals, fs=a.fs, aliases=cfg["io"]["channel_aliases"])
+    rec = load_signals(a.signals, fs=a.fs, aliases=cfg["io"]["channel_aliases"])
+    delay = cfg["io"]["default_answer_delay_s"]
     stim = None
     if a.stimuli:
-        stim = load_stimuli_csv(a.stimuli, duration=rec.duration,
-                                default_answer_delay=cfg["io"]["default_answer_delay_s"])
+        stim = load_stimuli_csv(a.stimuli, duration=rec.duration, default_answer_delay=delay)
+    elif rec.annotations is not None and len(rec.annotations):
+        from .edf import stimuli_from_annotations
+        stim, warns = stimuli_from_annotations(rec, default_answer_delay=delay)
+        rec.warnings += warns
+        if stim is not None:
+            rec.warnings.append(f"Разметка стимулов взята из аннотаций EDF+ ({len(stim)}).")
     return rec, stim
 
 
@@ -89,11 +105,11 @@ def _cmd_preprocess(a) -> int:
 def _cmd_features(a) -> int:
     from .features import extract_features, windows_warnings
     from .preprocess import process
-    if not a.stimuli:
-        print("Ошибка: для расчёта признаков нужен --stimuli", file=sys.stderr)
-        return 2
     cfg = load_config(a.config)
     rec, stim = _load(a)
+    if stim is None:
+        print(NO_STIMULI.format("расчёта признаков"), file=sys.stderr)
+        return 2
     f = extract_features(process(rec, cfg, artifacts=_read_artifacts(a.artifacts)), stim, cfg)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     f.to_csv(a.out, index=False, float_format="%.5f")
@@ -114,29 +130,44 @@ def _cmd_features(a) -> int:
 def _cmd_run(a) -> int:
     from .pipeline import DISCLAIMER, run_pipeline
     from .scoring import CATEGORY_LABELS
-    if not a.stimuli:
-        print("Ошибка: для анализа нужен --stimuli", file=sys.stderr)
-        return 2
     cfg = load_config(a.config)
     rec, stim = _load(a)
-    res = run_pipeline(rec, stim, cfg, artifacts=_read_artifacts(a.artifacts))
+    if stim is None:
+        print(NO_STIMULI.format("анализа"), file=sys.stderr)
+        return 2
+    from .manual import ManualEdits
+    manual = None
+    if a.edits:
+        manual = ManualEdits.from_json(Path(a.edits).read_text(encoding="utf-8"))
+    res = run_pipeline(rec, stim, cfg, artifacts=_read_artifacts(a.artifacts), manual=manual)
     out = res.save(a.out)
     sc = res.scoring
     print(DISCLAIMER)
     print(f"\nФайл: {rec.source} ({rec.duration:.0f} с), анализ за {res.elapsed_s:.1f} с")
     print(f"Компоненты: {', '.join(sc.components)}")
     for q in sc.questions.itertuples():
+        final = res.manual.category(q.question_id, q.category)
+        mark = f" (вручную; авто — {CATEGORY_LABELS[q.category]})" if final != q.category else ""
         print(f"  {q.question_id}: сумма {q.total:+.0f} по {q.n_scored} баллам — "
-              f"{CATEGORY_LABELS[q.category]}")
-    print(f"Тест: сумма {sc.total:+.0f} — {CATEGORY_LABELS[sc.category]}")
+              f"{CATEGORY_LABELS[final]}{mark}")
+    mark = (f" (вручную; авто — {CATEGORY_LABELS[sc.category]})"
+            if res.test_category != sc.category else "")
+    print(f"Тест: сумма {sc.total:+.0f} — {CATEGORY_LABELS[res.test_category]}{mark}")
+    if res.manual.log:
+        print(f"Ручных изменений: {len(res.manual.log)}")
     if res.ml_proba is not None:
         att = res.results_table().query("attention")
         print(f"ML: вероятность реакции рассчитана; требуют внимания: {len(att)}")
         for r in att.itertuples():
             print(f"  {r.question_id} (предъявл. {r.chart}): ML {r.ml_proba * 100:.0f}% при "
-                  f"«{CATEGORY_LABELS[r.category]}»")
+                  f"«{CATEGORY_LABELS[r.category_auto]}»")
     for w in res.warnings:
         print(f"Предупреждение: {w}")
+    if a.pdf:
+        from .protocol import build_protocol
+        build_protocol(res, out / "protocol.pdf", comment=a.comment or "",
+                       specialist=a.specialist or "")
+        print(f"Протокол: {out / 'protocol.pdf'}")
     print(f"\nРезультаты: {out}")
     return 0
 
@@ -182,6 +213,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--no-artifacts", action="store_true")
     g.add_argument("--profile", default="default", help="профиль генератора: default, hard")
     g.add_argument("--out", required=True, help="папка для файлов сессии")
+    g.add_argument("--edf", action="store_true", help="также сохранить session.edf (EDF+)")
+    g.add_argument("--edf-slow-hz", type=float, default=32.0,
+                   help="частота КГР/дыхания/движения в EDF (ФПГ — исходная); 0 — все исходные")
     g.set_defaults(func=_cmd_generate)
 
     t = sub.add_parser("train", help="обучить ML-модель на синтетике")
@@ -198,14 +232,20 @@ def build_parser() -> argparse.ArgumentParser:
                             ("run", _cmd_run, "полный анализ сессии"),
                             ("plot", _cmd_plot, "нарисовать сессию в PNG")):
         c = sub.add_parser(name, help=hlp)
-        c.add_argument("--signals", required=True)
-        c.add_argument("--stimuli")
+        c.add_argument("--signals", required=True, help="CSV или EDF/EDF+")
+        c.add_argument("--stimuli", help="CSV разметки; для EDF+ можно не указывать — "
+                       "берётся из аннотаций")
         c.add_argument("--fs", type=float, help="частота, если в CSV нет колонки time")
         if name in ("plot", "preprocess", "features", "run"):
             c.add_argument("--artifacts", help="CSV артефактов (type, channel, start, end); "
                            "для предобработки заменяет автоматическую разметку")
         if name in ("preprocess", "run"):
             c.add_argument("--out", required=True, help="папка для результатов")
+        if name == "run":
+            c.add_argument("--edits", help="JSON ручных правок (manual_edits.json из дашборда)")
+            c.add_argument("--pdf", action="store_true", help="сформировать PDF-протокол")
+            c.add_argument("--comment", help="комментарий специалиста для протокола")
+            c.add_argument("--specialist", help="ФИО специалиста для протокола")
         if name == "features":
             c.add_argument("--out", default="features.csv", help="CSV признаков")
         if name == "plot":

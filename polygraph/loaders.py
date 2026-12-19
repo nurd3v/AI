@@ -37,6 +37,7 @@ class Recording:
     sha256: str = ""
     channel_map: dict[str, str] = field(default_factory=dict)  # канон -> исходное имя
     warnings: list[str] = field(default_factory=list)
+    annotations: pd.DataFrame | None = None   # аннотации EDF+ (onset, duration, text)
 
     @property
     def channels(self) -> list[str]:
@@ -168,6 +169,16 @@ def load_signals_csv(src, fs: float | None = None, aliases: dict | None = None,
     return Recording(signals=out, fs=float(fs), source=name,
                      sha256=hashlib.sha256(raw).hexdigest(), channel_map=mapping,
                      warnings=warnings)
+
+
+def load_signals(src, fs: float | None = None, aliases: dict | None = None,
+                 channel_map: dict[str, str] | None = None) -> Recording:
+    """CSV или EDF/EDF+ — по расширению имени файла (или загрузки)."""
+    name = str(src) if isinstance(src, (str, Path)) else getattr(src, "name", "")
+    if name.lower().endswith(".edf"):
+        from .edf import load_signals_edf
+        return load_signals_edf(src, aliases=aliases, channel_map=channel_map)
+    return load_signals_csv(src, fs=fs, aliases=aliases, channel_map=channel_map)
 
 
 def load_stimuli_csv(src, duration: float | None = None,

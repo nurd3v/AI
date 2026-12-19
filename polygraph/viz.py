@@ -27,7 +27,7 @@ def _decimate(signals: pd.DataFrame, max_points: int) -> pd.DataFrame:
 
 
 def plot_session_mpl(signals, stimuli=None, artifacts=None, t_range=None, path=None,
-                     max_points: int = 40000, channels=None):
+                     max_points: int = 40000, channels=None, figsize=None, dpi: int = 120):
     """Статичный график всех каналов с маркерами стимулов и артефактами."""
     import matplotlib
     matplotlib.use("Agg")
@@ -43,7 +43,8 @@ def plot_session_mpl(signals, stimuli=None, artifacts=None, t_range=None, path=N
             artifacts = artifacts[(artifacts["end"] >= lo) & (artifacts["start"] <= hi)]
     sig = _decimate(sig, max_points)
     chans = _channels(sig, channels)
-    fig, axes = plt.subplots(len(chans), 1, sharex=True, figsize=(14, 2.2 * len(chans)))
+    fig, axes = plt.subplots(len(chans), 1, sharex=True,
+                             figsize=figsize or (14, 2.2 * len(chans)))
     axes = np.atleast_1d(axes)
     for ax, ch in zip(axes, chans):
         ax.plot(sig["time"], sig[ch], lw=0.6, color="black")
@@ -65,7 +66,7 @@ def plot_session_mpl(signals, stimuli=None, artifacts=None, t_range=None, path=N
     axes[-1].set_xlabel("Время, с")
     fig.tight_layout()
     if path is not None:
-        fig.savefig(path, dpi=120)
+        fig.savefig(path, dpi=dpi)
         plt.close(fig)
     return fig
 
