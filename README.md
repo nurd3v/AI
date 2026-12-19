@@ -17,7 +17,12 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Нужен Python 3.10+ (проверено на 3.13, Windows 11).
+Нужен Python 3.10+ (проверено на 3.13, Windows 11; на Ubuntu не проверялось).
+Обученная модель уже лежит в `models/`, поэтому дашборд и `run` работают сразу после установки.
+
+**Датасеты.** Для работы ничего скачивать не нужно: все данные синтетические и создаются
+командой `generate`. Публичные датасеты из ТЗ (WESAD и др.) в MVP не используются; как их
+получить и куда положить при подключении — в [DATA.md](DATA.md).
 
 ## Запуск
 
@@ -90,7 +95,8 @@ pytest --cov=polygraph
 (истинная ЧСС, 4 Гц), `meta.json`.
 
 Алгоритмы — [ARCHITECTURE.md](ARCHITECTURE.md), метрики — [RESULTS.md](RESULTS.md),
-ограничения — [LIMITATIONS.md](LIMITATIONS.md), данные — [DATA.md](DATA.md).
+ограничения — [LIMITATIONS.md](LIMITATIONS.md), данные — [DATA.md](DATA.md),
+тезисы защиты и сценарий демо — [PRESENTATION.md](PRESENTATION.md).
 
 ## Конфигурация
 

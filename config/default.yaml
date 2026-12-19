@@ -10,7 +10,7 @@ io:
     mov: [mov, acc, motion, emg]
   default_answer_delay_s: 4.0      # answer_time = onset + 4 с, если не задан
 
-preprocessing:                     # ФТ-02 (реализация — день 2)
+preprocessing:                     # ФТ-02
   analysis_fs: {eda: 32, resp: 32, ppg: 128}
   eda:
     lowpass_hz: 1.0

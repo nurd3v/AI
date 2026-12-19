@@ -1,6 +1,7 @@
 # Архитектура
 
-> Документ пополняется по мере разработки. Готово: слой ввода, генератор, предобработка, признаки, сравнительный скоринг, сквозной конвейер, ML и SHAP.
+> Схема компонентов, алгоритмы и параметры по умолчанию (ТЗ, раздел 13). Данные и генератор —
+> [DATA.md](DATA.md), метрики — [RESULTS.md](RESULTS.md), ограничения — [LIMITATIONS.md](LIMITATIONS.md).
 
 ## Компоненты и поток данных
 
@@ -154,8 +155,8 @@ viz (plotly / matplotlib) ─► app/streamlit_app.py,  protocol.build_protocol 
 
 ## Генератор синтетики — `polygraph/synth.py`
 
-См. [DATA.md](DATA.md) (будет на день 10); кратко — в docstring модуля и в секции `synth`
-конфигурации.
+Модель сигналов, сценарии, артефакты и профиль `hard` — в [DATA.md](DATA.md);
+параметры — секция `synth` конфигурации.
 
 ## Сравнительный скоринг R vs C (ФТ-04) — `polygraph/scoring.py`
 
@@ -209,7 +210,7 @@ viz (plotly / matplotlib) ─► app/streamlit_app.py,  protocol.build_protocol 
 обработанные сигналы, таблица признаков, результаты скоринга, предупреждения, время.
 `results_table()` — таблица ФТ-06 (стимул → тип → признаки → балл → категория);
 `summary()` — версия ПО, хеш конфигурации, SHA-256 входного файла, итоги и оговорка —
-основа протокола (день 9). `save()` пишет `features.csv`, `scoring_pairs.csv`,
+основа PDF-протокола. `save()` пишет `features.csv`, `scoring_pairs.csv`,
 `scoring_questions.csv`, `artifacts.csv`, `summary.json`.
 
 ## ML-модуль детекции стрессовой реакции (ФТ-05) — `polygraph/ml.py`
