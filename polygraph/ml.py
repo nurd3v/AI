@@ -32,6 +32,20 @@ from sklearn.preprocessing import StandardScaler
 from . import __version__
 from .config import config_hash
 
+# Понятные названия признаков — для SHAP в интерфейсе и протоколе
+FEATURE_LABELS = {
+    "eda_detected": "КГР: реакция найдена", "eda_amp": "КГР: амплитуда",
+    "eda_latency": "КГР: латентность", "eda_rise": "КГР: время нарастания",
+    "eda_half_recovery": "КГР: 50 % восстановления", "eda_duration": "КГР: длительность",
+    "eda_area": "КГР: площадь", "hr_delta_mean": "ЧСС: среднее изменение",
+    "hr_delta_max": "ЧСС: макс. изменение", "ppg_amp_drop": "Пульс: падение амплитуды",
+    "resp_rll_ratio": "Дыхание: длина линии / до", "resp_suppression": "Дыхание: подавление",
+    "resp_amp_ratio": "Дыхание: амплитуда / до", "resp_max_interval": "Дыхание: макс. пауза",
+    "eda_amp_z": "КГР: амплитуда (z в сессии)", "hr_delta_max_z": "ЧСС: макс. изменение (z)",
+    "ppg_amp_drop_z": "Пульс: падение амплитуды (z)",
+    "resp_suppression_z": "Дыхание: подавление (z)",
+}
+
 MODEL_NAMES = {"majority": "Мажоритарный класс", "eda_threshold": "Порог по амплитуде КГР",
                "logreg": "Логистическая регрессия", "lgbm": "LightGBM"}
 
@@ -191,10 +205,15 @@ def train_final(df: pd.DataFrame, cfg: dict) -> dict:
     """Обучает LightGBM на всех строках (гиперпараметры — внутренним GroupKFold)."""
     M = cfg["ml"]
     d = training_rows(df)
-    search = _fit(make_model("lgbm", cfg), _X(d, M["features"]), d["label"].to_numpy(),
-                  d["session"].to_numpy())
+    X = _X(d, M["features"])
+    search = _fit(make_model("lgbm", cfg), X, d["label"].to_numpy(), d["session"].to_numpy())
+    model = search.best_estimator_
+    shap_values, _ = _shap(model, X)
+    importance = pd.Series(np.abs(shap_values).mean(axis=0), index=M["features"])
     return {
-        "model": search.best_estimator_, "features": list(M["features"]),
+        "model": model, "features": list(M["features"]),
+        # глобальная важность: среднее |SHAP| по обучающим окнам (логит-шкала)
+        "global_importance": importance.sort_values(ascending=False).round(4).to_dict(),
         "best_params": search.best_params_, "inner_cv_f1": float(search.best_score_),
         "software_version": __version__, "config_hash": config_hash(cfg),
         "random_seed": M["random_seed"], "created": datetime.now().isoformat(timespec="seconds"),
@@ -224,6 +243,25 @@ def predict_proba(bundle: dict, features: pd.DataFrame) -> np.ndarray:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return bundle["model"].predict_proba(_X(features, bundle["features"]))[:, 1]
+
+
+def _shap(model, X: pd.DataFrame) -> tuple[np.ndarray, float]:
+    import shap
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ex = shap.TreeExplainer(model)
+        sv = ex.shap_values(X)
+    if isinstance(sv, list):              # старые версии shap: список по классам
+        sv = sv[1]
+    base = np.asarray(ex.expected_value, float).ravel()[-1]
+    return np.asarray(sv, float), float(base)
+
+
+def explain(bundle: dict, features: pd.DataFrame) -> tuple[pd.DataFrame, float]:
+    """SHAP-вклад каждого признака в логит вероятности реакции для каждой строки.
+    base + сумма вкладов = логит; > 0 — признак повышает вероятность реакции."""
+    sv, base = _shap(bundle["model"], _X(features, bundle["features"]))
+    return pd.DataFrame(sv, columns=bundle["features"], index=features.index), base
 
 
 def report_table(report: dict) -> pd.DataFrame:
@@ -262,6 +300,8 @@ def train_command(cfg: dict, out_model: str | Path, report_path: str | Path,
     bundle["cv_report"] = report
     save_model(bundle, out_model)
     report["final_model"] = {k: v for k, v in bundle.items() if k not in ("model", "cv_report")}
+    log("Глобальная важность признаков (среднее |SHAP|): " + ", ".join(
+        f"{FEATURE_LABELS.get(k, k)} {v:.2f}" for k, v in list(bundle["global_importance"].items())[:5]))
     report["elapsed_s"] = round(time.perf_counter() - t0, 1)
     Path(report_path).parent.mkdir(parents=True, exist_ok=True)
     Path(report_path).write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str),

@@ -1,7 +1,7 @@
 """Дашборд специалиста.
 
-Готово: загрузка/генерация, предобработка, признаки, сравнительный скоринг, вероятность ML.
-Дальше: SHAP, ручные правки, PDF-протокол.
+Готово: загрузка/генерация, предобработка, признаки, сравнительный скоринг, вероятность ML и SHAP.
+Дальше: ручные правки, PDF-протокол.
 
 Запуск: streamlit run app/streamlit_app.py
 """
@@ -19,7 +19,9 @@ from polygraph.loaders import (DataValidationError, Recording, load_signals_csv,
 from polygraph.pipeline import DISCLAIMER, run_pipeline  # noqa: E402
 from polygraph.scoring import CATEGORY_COLORS, CATEGORY_LABELS, COMPONENT_LABELS  # noqa: E402
 from polygraph.synth import generate_session  # noqa: E402
-from polygraph.viz import TYPE_NAMES, plot_session_plotly  # noqa: E402
+from polygraph.ml import FEATURE_LABELS  # noqa: E402
+from polygraph.viz import (TYPE_NAMES, plot_session_plotly, plot_shap_global_plotly,  # noqa: E402
+                           plot_shap_local_plotly)
 
 st.set_page_config(page_title="ИИ-полиграф MVP", layout="wide")
 st.title("Анализ физиологических реакций")
@@ -50,8 +52,11 @@ def _synthetic(scenario, seed, noise):
 def _analyse(signals, fs, stimuli, source_name, sha256):
     rec = Recording(signals, fs, source=source_name, sha256=sha256)
     res = run_pipeline(rec, stimuli, load_config())
+    contribs = ({i: res.top_contributions(i, n=8) for i in range(len(res.features))}
+                if res.ml_shap is not None else {})
     return (res.processed.display_frame(), res.processed.artifacts, res.processed.report,
-            res.results_table(), res.scoring.pairs, res.scoring.questions, res.summary())
+            res.results_table(), res.scoring.pairs, res.scoring.questions, res.summary(),
+            contribs)
 
 
 ML_NOTE = ("Вероятность ML — дополнительный показатель «есть ли в окне стрессовая реакция» "
@@ -85,7 +90,7 @@ if stimuli is None:
     st.info("Загрузите разметку стимулов, чтобы выполнить анализ.")
     st.stop()
 
-frame, artifacts, report, table, pairs, questions, summary = _analyse(
+frame, artifacts, report, table, pairs, questions, summary, contribs = _analyse(
     signals, fs_rec, stimuli, src_name, sha)
 
 
@@ -155,6 +160,30 @@ with st.expander("Пары R–C по компонентам (как получ�
         "c_question_id": "Выбранный C", "r_value": "Реакция R", "c_value": "Реакция C",
         "log_ratio": "ln(C/R)", "score": "Балл", "excluded": "Исключено"})
     st.dataframe(pv.round(3), hide_index=True, width="stretch")
+
+if contribs:
+    st.subheader("Объяснение ML (SHAP)")
+    g1, g2 = st.columns(2)
+    with g1:
+        st.markdown("**Какие признаки модель использует в целом**")
+        st.plotly_chart(plot_shap_global_plotly(summary["ml_model"]["global_importance"],
+                                                FEATURE_LABELS), width="stretch")
+        st.caption("Средний модуль вклада признака по обучающим (синтетическим) окнам.")
+    with g2:
+        opts = list(range(len(table)))
+        default = int(table.index[table["attention"]][0]) if table["attention"].any() else \
+            int(table.index[table["type"] == "R"][0])
+        pick = st.selectbox(
+            "Почему такая вероятность у стимула", opts, index=default,
+            format_func=lambda i: (f"{table.at[i, 'question_id']} · предъявл. {table.at[i, 'chart']}"
+                                   f" · ML {table.at[i, 'ml_proba'] * 100:.0f}%"
+                                   + (" · ⚠" if table.at[i, "attention"] else "")))
+        st.plotly_chart(plot_shap_local_plotly(contribs[pick], table.at[pick, "ml_proba"]),
+                        width="stretch")
+        if table.at[pick, "ml_unreliable"]:
+            st.warning("Окно стимула задето артефактом — объяснение недостоверно.")
+        st.caption("Красный — признак повышает вероятность реакции, синий — понижает. "
+                   "Показаны 8 признаков с наибольшим вкладом.")
 
 st.download_button("Скачать таблицу результатов (CSV)",
                    table.to_csv(index=False).encode("utf-8"), "results.csv", "text/csv")

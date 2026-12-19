@@ -103,3 +103,86 @@ def plot_session_plotly(signals, stimuli=None, artifacts=None, max_points: int =
     fig.update_layout(height=220 * len(chans), margin=dict(l=40, r=10, t=30, b=30))
     fig.update_xaxes(title_text="Время, с", row=len(chans), col=1)
     return fig
+
+
+# ---------------------------------------------------------------- SHAP
+# Цвета проверены валидатором палитры (dataviz): ΔE для дальтоников 22.5, контраст ≥ 3:1.
+SHAP_UP, SHAP_DOWN, SHAP_MAG = "#d03b3b", "#2370cd", "#2370cd"
+
+
+def plot_shap_global_plotly(importance: dict, labels: dict | None = None, top: int = 10):
+    """Глобальная важность: среднее |SHAP| по обучающим окнам (одна величина → один цвет)."""
+    import plotly.graph_objects as go
+    labels = labels or {}
+    items = list(importance.items())[:top][::-1]
+    names = [labels.get(k, k) for k, _ in items]
+    vals = [v for _, v in items]
+    fig = go.Figure(go.Bar(
+        x=vals, y=names, orientation="h", marker=dict(color=SHAP_MAG, cornerradius=4),
+        text=[f"{v:.2f}" for v in vals], textposition="outside",
+        hovertemplate="%{y}: %{x:.3f}<extra></extra>"))
+    fig.update_layout(height=40 + 28 * len(items), margin=dict(l=10, r=40, t=10, b=30),
+                      xaxis_title="Среднее |вклад| в логит вероятности", bargap=0.35,
+                      plot_bgcolor="white")
+    fig.update_xaxes(showgrid=True, gridcolor="#eeeeee", zeroline=False)
+    return fig
+
+
+def plot_shap_local_plotly(contrib: pd.DataFrame, proba: float | None = None):
+    """Вклад признаков в вероятность реакции для одного стимула.
+    contrib: label, value, shap (из PipelineResult.top_contributions)."""
+    import plotly.graph_objects as go
+    c = contrib.iloc[::-1]
+    colors = [SHAP_UP if v > 0 else SHAP_DOWN for v in c["shap"]]
+    text = [f"{s:+.2f}" for s in c["shap"]]
+    ylab = [f"{lab} = {_fmt(v)}" for lab, v in zip(c["label"], c["value"])]
+    fig = go.Figure(go.Bar(
+        x=c["shap"], y=ylab, orientation="h", marker=dict(color=colors, cornerradius=4),
+        text=text, textposition="outside",
+        hovertemplate="%{y}<br>вклад %{x:+.3f}<extra></extra>"))
+    fig.add_vline(x=0, line_color="#888888", line_width=1)
+    title = f"Вероятность реакции {proba * 100:.0f} %" if proba is not None else None
+    fig.update_layout(height=60 + 30 * len(c), margin=dict(l=10, r=50, t=30 if title else 10, b=30),
+                      title=dict(text=title, font=dict(size=14)) if title else None,
+                      xaxis_title="Вклад в логит: > 0 повышает вероятность, < 0 понижает",
+                      bargap=0.35, plot_bgcolor="white")
+    fig.update_xaxes(showgrid=True, gridcolor="#eeeeee", zeroline=False)
+    return fig
+
+
+def plot_shap_local_mpl(contrib: pd.DataFrame, proba: float | None = None, path=None):
+    """Статичная версия для PDF-протокола."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    c = contrib.iloc[::-1]
+    fig, ax = plt.subplots(figsize=(6.5, 0.45 * len(c) + 0.9))
+    colors = [SHAP_UP if v > 0 else SHAP_DOWN for v in c["shap"]]
+    ylab = [f"{lab} = {_fmt(v)}" for lab, v in zip(c["label"], c["value"])]
+    ax.barh(ylab, c["shap"], color=colors, height=0.6)
+    for y, s in enumerate(c["shap"]):
+        ax.text(s, y, f" {s:+.2f} " , va="center", ha="left" if s > 0 else "right", fontsize=8)
+    ax.axvline(0, color="#888888", lw=1)
+    ax.set_xlabel("Вклад в логит: > 0 повышает вероятность реакции", fontsize=8)
+    ax.tick_params(labelsize=8)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    lim = max(abs(c["shap"]).max() * 1.35, 0.1)
+    ax.set_xlim(-lim, lim)
+    if proba is not None:
+        ax.set_title(f"Вероятность реакции {proba * 100:.0f} %", fontsize=10)
+    fig.tight_layout()
+    if path is not None:
+        fig.savefig(path, dpi=150)
+        plt.close(fig)
+    return fig
+
+
+def _fmt(v) -> str:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if np.isnan(v):
+        return "—"
+    return f"{v:.0f}" if abs(v) >= 100 else f"{v:.2f}"

@@ -39,6 +39,8 @@ class PipelineResult:
     created: str = ""
     ml_proba: np.ndarray | None = None      # вероятность стрессовой реакции, 0…1
     ml_info: dict | None = None             # сведения о модели (без самой модели)
+    ml_shap: pd.DataFrame | None = None     # SHAP по строкам таблицы признаков (логит)
+    ml_shap_base: float | None = None       # базовое значение (логит среднего ответа)
 
     def results_table(self) -> pd.DataFrame:
         """Таблица ФТ-06: стимул → тип → признаки → балл → вероятность ML → категория
@@ -55,6 +57,18 @@ class PipelineResult:
         else:
             t["ml_proba"], t["ml_unreliable"], t["attention"] = np.nan, art.to_numpy(), False
         return t
+
+    def top_contributions(self, stim_idx: int, n: int = 6) -> pd.DataFrame:
+        """Признаки с наибольшим по модулю SHAP-вкладом для одного стимула."""
+        if self.ml_shap is None:
+            return pd.DataFrame(columns=["feature", "value", "shap"])
+        from .ml import FEATURE_LABELS
+        row = self.ml_shap.iloc[stim_idx]
+        top = row.reindex(row.abs().sort_values(ascending=False).index[:n])
+        vals = self.features.iloc[stim_idx]
+        return pd.DataFrame({"feature": top.index,
+                             "label": [FEATURE_LABELS.get(f, f) for f in top.index],
+                             "value": [vals[f] for f in top.index], "shap": top.to_numpy()})
 
     def summary(self) -> dict:
         sc = self.scoring
@@ -127,16 +141,18 @@ def run_pipeline(rec: Recording, stimuli: pd.DataFrame, cfg: dict,
     if n_exc:
         warns.append(f"Из скоринга исключено пар R–C по компонентам: {n_exc} (артефакты / нет C).")
     bundle = _auto_model(cfg) if isinstance(ml_model, str) else ml_model
-    proba = info = None
+    proba = info = shap_df = shap_base = None
     if bundle is not None:
-        from .ml import predict_proba
+        from .ml import explain, predict_proba
         proba = predict_proba(bundle, feats)
+        shap_df, shap_base = explain(bundle, feats)
         info = {k: bundle.get(k) for k in ("software_version", "created", "config_hash",
-                                           "n_sessions", "best_params", "data")}
+                                           "n_sessions", "best_params", "data",
+                                           "global_importance")}
         info["cv_f1_macro"] = bundle.get("cv_report", {}).get("models", {}).get(
             "lgbm", {}).get("mean", {}).get("f1_macro")
     elif ml_model == "auto":
         warns.append("ML-модель не обучена (python -m polygraph train) — вероятность не показана.")
     return PipelineResult(rec, stimuli, proc, feats, scoring, cfg, warns,
                           time.perf_counter() - t0, datetime.now().isoformat(timespec="seconds"),
-                          proba, info)
+                          proba, info, shap_df, shap_base)

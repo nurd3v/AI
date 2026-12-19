@@ -87,3 +87,32 @@ def test_attention_rule():
     assert t["attention"].sum() == int(cat.isin(["significant", "not_significant"]).sum())
     res.ml_proba = np.full(n, 0.5)                          # нейтральная вероятность → без пометок
     assert not res.results_table()["attention"].any()
+
+
+def test_shap_additive_and_explained(dataset):
+    """base + сумма SHAP = логит вероятности; топ-вклады и глобальная важность есть."""
+    bundle = train_final(dataset, SMALL)
+    assert set(bundle["global_importance"]) == set(SMALL["ml"]["features"])
+    vals = list(bundle["global_importance"].values())
+    assert vals == sorted(vals, reverse=True)
+    s = generate_session("r_gt_c", seed=14)
+    res = run_pipeline(Recording(s.signals, s.fs), s.stimuli, SMALL, ml_model=bundle)
+    p = np.clip(res.ml_proba, 1e-12, 1 - 1e-12)
+    logit = np.log(p / (1 - p))
+    recon = res.ml_shap_base + res.ml_shap.sum(axis=1).to_numpy()
+    ok = (p > 1e-9) & (p < 1 - 1e-9)                   # вне насыщения float
+    assert np.allclose(recon[ok], logit[ok], atol=1e-4)
+    top = res.top_contributions(3, n=5)
+    assert len(top) == 5 and list(top.columns) == ["feature", "label", "value", "shap"]
+    assert top["shap"].abs().is_monotonic_decreasing
+    assert res.summary()["ml_model"]["global_importance"]
+
+
+def test_shap_plots(tmp_path):
+    from polygraph.viz import plot_shap_global_plotly, plot_shap_local_mpl, plot_shap_local_plotly
+    c = pd.DataFrame({"label": ["a", "b", "c"], "value": [1.0, np.nan, 250.0],
+                      "shap": [1.2, -0.5, 0.1]})
+    assert len(plot_shap_local_plotly(c, 0.9).data) == 1
+    assert len(plot_shap_global_plotly({"x": 2.0, "y": 1.0}).data[0].x) == 2
+    plot_shap_local_mpl(c, 0.9, path=tmp_path / "s.png")
+    assert (tmp_path / "s.png").stat().st_size > 5000
